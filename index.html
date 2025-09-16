@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Catch the Stars — Simple HTML/CSS/JS Game</title>
+  <style>
+    :root{--bg:#0f172a;--panel:#0b1220;--accent:#ffd166;--muted:#94a3b8}
+    *{box-sizing:border-box;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg) 0%, #071024 100%);color:#e6eef8}
+    .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+    .card{width:900px;max-width:100%;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:12px;padding:18px;box-shadow:0 6px 30px rgba(2,6,23,0.6);display:grid;grid-template-columns:1fr 260px;gap:16px}
+    canvas{width:100%;height:600px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:8px;display:block}
+    .sidebar{padding:12px;background:rgba(255,255,255,0.02);border-radius:8px;display:flex;flex-direction:column;gap:12px}
+    h1{font-size:18px;margin:0 0 6px 0}
+    p{margin:0;color:var(--muted);font-size:13px}
+    .info{display:flex;flex-direction:column;gap:8px}
+    .stat{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:6px;background:rgba(255,255,255,0.01)}
+    button{padding:10px;border:0;border-radius:8px;cursor:pointer;font-weight:600}
+    .btn-play{background:linear-gradient(90deg,var(--accent),#ff9a3c);color:#072a2b}
+    .btn-reset{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    .hint{font-size:12px;color:var(--muted);margin-top:8px}
+    footer{grid-column:1/-1;text-align:center;color:var(--muted);font-size:12px}
+    @media (max-width:880px){.card{grid-template-columns:1fr}canvas{height:420px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div>
+        <h1>Catch the Stars</h1>
+        <p>Move the blue catcher left/right and catch falling stars. Catch +1 score. Miss and lose a life. Simple, responsive, and made with HTML canvas.</p>
+        <canvas id="game" width="800" height="600"></canvas>
+        <p class="hint">Controls: ← → keys or tap left/right sides of the canvas. Press Space to pause. Resize the window to fit.</p>
+      </div>
+      <div class="sidebar">
+        <div class="info">
+          <div class="stat"><span>Score</span><strong id="score">0</strong></div>
+          <div class="stat"><span>Lives</span><strong id="lives">3</strong></div>
+          <div class="stat"><span>Level</span><strong id="level">1</strong></div>
+        </div>
+        <div class="controls">
+          <button id="start" class="btn-play">Start / Resume</button>
+          <button id="reset" class="btn-reset">Reset</button>
+        </div>
+        <div style="margin-top:auto">
+          <p style="font-size:13px;margin:0">Tip: The game speeds up each level. Catch combos? Try to stay centered.</p>
+        </div>
+      </div>
+      <footer>Made with ❤️ — Single-file HTML/CSS/JS</footer>
+    </div>
+  </div>
+
+  <script>
+    // Simple Catch the Stars game
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    // Logical size (keeps crispness when scaled)
+    const W = 800, H = 600;
+    canvas.width = W; canvas.height = H;
+
+    // DOM elements
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const levelEl = document.getElementById('level');
+    const startBtn = document.getElementById('start');
+    const resetBtn = document.getElementById('reset');
+
+    let score = 0, lives = 3, level = 1;
+    let running = false, paused = false;
+
+    // Player catcher
+    const player = { x: W/2 - 50, y: H - 60, w: 100, h: 18, speed: 6 };
+
+    // Falling stars
+    let stars = [];
+    let spawnTimer = 0;
+    const baseSpawnInterval = 80; // frames
+
+    function resetGame(){
+      score = 0; lives = 3; level = 1; stars = []; running = false; paused = false;
+      player.x = W/2 - player.w/2; updateHUD(); drawSplash();
+    }
+
+    function updateHUD(){ scoreEl.textContent = score; livesEl.textContent = lives; levelEl.textContent = level; }
+
+    function spawnStar(){
+      const size = 12 + Math.random()*14;
+      const x = Math.random()*(W - size*2) + size;
+      const speed = 1.5 + Math.random()*1.4 + level*0.4;
+      stars.push({x, y:-size, r:size, speed, caught:false});
+    }
+
+    // Input
+    const keys = {left:false,right:false};
+    window.addEventListener('keydown', e=>{
+      if(e.key==='ArrowLeft') keys.left = true;
+      if(e.key==='ArrowRight') keys.right = true;
+      if(e.key===' '){ paused = !paused; if(!paused && running) loop(); }
+    });
+    window.addEventListener('keyup', e=>{ if(e.key==='ArrowLeft') keys.left = false; if(e.key==='ArrowRight') keys.right = false; });
+
+    // Touch: split canvas into left/right halves
+    canvas.addEventListener('touchstart', e=>{
+      e.preventDefault(); const t = e.touches[0]; const rect = canvas.getBoundingClientRect();
+      const x = (t.clientX - rect.left) * (W/rect.width);
+      if(x < W/2) keys.left = true; else keys.right = true;
+    }, {passive:false});
+    canvas.addEventListener('touchend', e=>{ keys.left=false; keys.right=false; });
+
+    // Mouse click to move instantly
+    canvas.addEventListener('mousedown', e=>{
+      const rect = canvas.getBoundingClientRect(); const x = (e.clientX - rect.left) * (W/rect.width);
+      player.x = Math.max(0, Math.min(W - player.w, x - player.w/2));
+      if(!running) startGame();
+    });
+
+    function update(){
+      if(paused) return;
+      // Move player
+      if(keys.left) player.x -= player.speed; if(keys.right) player.x += player.speed;
+      player.x = Math.max(0, Math.min(W - player.w, player.x));
+
+      // Spawn logic
+      spawnTimer++;
+      const spawnInterval = Math.max(18, baseSpawnInterval - level*8);
+      if(spawnTimer >= spawnInterval){ spawnTimer = 0; spawnStar(); }
+
+      // Update stars
+      for(let i = stars.length-1; i>=0; i--){
+        const s = stars[i]; s.y += s.speed;
+        // collision with catcher
+        if(!s.caught && s.y + s.r >= player.y){
+          if(s.x > player.x - s.r && s.x < player.x + player.w + s.r){
+            s.caught = true; score += 1;
+            // Level up every 10 points
+            if(score % 10 === 0){ level++; }
+            updateHUD();
+            // small bounce effect
+            s.y = player.y - s.r - 2;
+            setTimeout(()=>{ stars.splice(stars.indexOf(s),1); }, 120);
+            continue;
+          }
+        }
+        // missed
+        if(s.y - s.r > H){ stars.splice(i,1); lives--; updateHUD(); if(lives<=0){gameOver();} }
+      }
+    }
+
+    function draw(){
+      // clear
+      ctx.clearRect(0,0,W,H);
+      // background stars
+      for(let i=0;i<60;i++){ const sx = (i*47) % W; const sy = (i*89) % H; ctx.fillStyle='rgba(255,255,255,0.02)'; ctx.fillRect((sx+performance.now()*0.0002* (i%3+1))%W,sy,2,2); }
+
+      // draw falling stars
+      for(const s of stars){ drawStar(s.x, s.y, Math.max(4, s.r*0.6), s.caught); }
+
+      // draw catcher
+      ctx.fillStyle = 'rgba(88, 149, 255, 0.95)';
+      roundRect(ctx, player.x, player.y, player.w, player.h, 6);
+      ctx.fill();
+
+      // HUD overlay small
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(12,12,170,36);
+      ctx.fillStyle = '#fff'; ctx.font = '14px Inter, sans-serif'; ctx.fillText('Score: '+score,20,34);
+    }
+
+    function loop(){
+      if(!running || paused) return;
+      update(); draw();
+      requestAnimationFrame(loop);
+    }
+
+    function startGame(){ if(running) { paused=false; return; } running=true; paused=false; spawnTimer=0; requestAnimationFrame(loop); }
+
+    function gameOver(){ running=false; paused=true; draw(); setTimeout(()=>{ drawGameOver(); },100); }
+
+    // Drawing helpers
+    function drawStar(cx, cy, r, dim=false){
+      ctx.save(); ctx.translate(cx,cy);
+      ctx.beginPath();
+      for(let i=0;i<5;i++){
+        ctx.lineTo(Math.cos((18+72*i)/180*Math.PI)*r, -Math.sin((18+72*i)/180*Math.PI)*r);
+        ctx.lineTo(Math.cos((54+72*i)/180*Math.PI)*(r*0.45), -Math.sin((54+72*i)/180*Math.PI)*(r*0.45));
+      }
+      ctx.closePath();
+      ctx.fillStyle = dim ? 'rgba(255,210,100,0.6)' : 'rgba(255,214,102,1)';
+      ctx.fill(); ctx.restore();
+    }
+
+    function roundRect(ctx,x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+
+    function drawSplash(){
+      ctx.clearRect(0,0,W,H);
+      ctx.fillStyle='rgba(255,255,255,0.04)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='#fff'; ctx.font='28px Inter, sans-serif'; ctx.textAlign='center'; ctx.fillText('Catch the Stars', W/2, H/2 - 40);
+      ctx.font='16px Inter, sans-serif'; ctx.fillStyle='rgba(255,255,255,0.9)'; ctx.fillText('Click or Press Start to play', W/2, H/2);
+    }
+
+    function drawGameOver(){
+      ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='#fff'; ctx.font='32px Inter, sans-serif'; ctx.textAlign='center'; ctx.fillText('Game Over', W/2, H/2 - 20);
+      ctx.font='18px Inter, sans-serif'; ctx.fillText('Score: '+score, W/2, H/2 + 14);
+    }
+
+    // Buttons
+    startBtn.addEventListener('click', ()=>{ if(!running) startGame(); paused=false; });
+    resetBtn.addEventListener('click', ()=>{ resetGame(); });
+
+    // Resize handling (keeps canvas CSS responsive but logical size constant)
+    window.addEventListener('resize', ()=>{ /* no-op: canvas scales with CSS */ });
+
+    // initial
+    resetGame();
+  </script>
+</body>
+</html>
